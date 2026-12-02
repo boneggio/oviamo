@@ -254,7 +254,7 @@
     : f ? formHtml(o, f) : L || R > 0.005 ? `<div class="oo-a">
     ${L ? `<button type="button" class="ob pr" data-oa="open" data-mode="dlv">🥚 Consegna uova</button>` : ''}
     ${R > 0.005 ? `<button type="button" class="ob pr" data-oa="open" data-mode="pay">💶 Pagamento</button>` : ''}
-    ${L && c > 0 && !o.chiuso ? `<button type="button" class="ob" data-oa="cpart" title="Le uova non consegnate escono dall'ordine e non vanno da nessuna parte">✂️ Chiudi con ${uTxt(c)} consegnate</button>` : ''}
+    ${L && !o.chiuso ? `<button type="button" class="ob" data-oa="cpart" title="Le uova non consegnate escono dall'ordine e non vanno da nessuna parte">✂️ ${c > 0 ? `Chiudi con ${uTxt(c)} consegnate` : 'Chiudi senza consegne'}</button>` : ''}
   </div>` : `<span style="font-size:.84rem;color:var(--muted)">Consegnato e pagato: niente da registrare.</span>`}
   </div></details>
   ${opt.del ? `<div class="oo-a"><button type="button" class="oo-lk oo-del" data-oa="del">🗑️ Elimina</button></div>` : ''}
