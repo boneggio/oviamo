@@ -35,7 +35,10 @@ const dIt = ymd => new Date(ymd + 'T12:00:00Z').toLocaleDateString('it-IT', { we
 // (dal 27/10/26 di nuovo un solo "magazzino": la riserva è stata tolta. loads.dest e orders.pool restano solo come storico;
 //  le vecchie righe 'sposta-*' non contano)
 // uova disponibili = caricate − CONSEGNATE (le prenotazioni non ancora consegnate non le toccano)
-const BOOKED = "(SELECT COALESCE(SUM(p.uova),0) FROM payments p JOIN orders o ON o.id = p.order_id WHERE COALESCE(o.eliminato,'') = '')";
+// (le uova date a mano registrate dal 2/12/26 NON toccano il magazzino: sono uova prodotte e vendute direttamente;
+//  quelle registrate prima restano come erano, così le disponibili non cambiano di colpo)
+const MANO_DAL = '2026-12-02';
+const BOOKED = "(SELECT COALESCE(SUM(p.uova),0) FROM payments p JOIN orders o ON o.id = p.order_id WHERE COALESCE(o.eliminato,'') = '' AND NOT (COALESCE(o.mano,0) = 1 AND o.data >= '" + MANO_DAL + "'))";
 const TRASH_DAYS = 30;   // dopo quanti giorni il cestino si svuota da solo
 const LOADED = "(SELECT COALESCE(SUM(CASE WHEN COALESCE(dest,'') LIKE 'sposta%' THEN 0 ELSE uova END),0) FROM loads)";
 const AV_R = `(${LOADED} - ${BOOKED})`;
@@ -63,6 +66,7 @@ const orders_ = async db => {
       q1: r.q1, q6: r.q6, uova: r.uova, euro: r.euro, note: r.note || '',
       pagato: !!r.pagato, consegnato: !!r.consegnato, dataPag: r.data_pag || '', metodo: r.metodo || '', perIl: r.per_il || '',
       stato: r.stato || 'ok', contatto: r.contatto || '', eliminato: r.eliminato || '', pool: r.pool || '', mano: !!r.mano,
+      chiuso: r.chiuso || '', uovaOrd: r.uova_ord || 0, euroOrd: r.euro_ord || 0,
       payments, paid: Math.round(payments.reduce((t, p) => t + p.euro, 0) * 100) / 100,
       consegnate: Math.min(r.uova, payments.reduce((t, p) => t + p.uova, 0))
     };
@@ -427,6 +431,8 @@ export async function onRequestPost({ request, env, waitUntil }) {
       case 'delHens': if (!canCost) break; return await delEntry_(db, 'hens', d.id, u, master);
       case 'flag': if (!canCost) break; return await flag_(db, d, u);
       case 'move': if (!canCost) break; return await move_(db, d, u);
+      case 'closePartial': if (!canCost) break; return await closePartial_(db, d);
+      case 'reopenOrder': if (!canCost) break; return await reopenOrder_(db, d);
       case 'payDel': if (!canCost) break; return await payDel_(db, d);
       case 'contactOrder': if (!canCost) break; return await contactOrder_(db, d);
       case 'decide': if (!canCost) break; return await decide_(db, d);
@@ -599,7 +605,7 @@ async function shift_(db, d, u) {
   return json({ ok: true, available: await available_(db), riserva: await riserva_(db) });
 }
 
-/** Uova date a mano senza prenotazione: prese dalla riserva, già consegnate; pagamento subito o dopo */
+/** Uova date a mano: consegna diretta SENZA magazzino (non toglie uova caricate), conta come uova prodotte e vendute; pagamento subito o dopo */
 async function handOrder_(db, d, u) {
   const nome = clean(d.nome, 60);
   if (!nome) return json({ ok: false, error: 'Scrivi a chi le hai date' });
@@ -610,10 +616,9 @@ async function handOrder_(db, d, u) {
   if (!(euro >= 0) || euro > 10000) return json({ ok: false, error: 'Importo non valido' });
   const metodo = ['contanti', 'satispay', 'paypal'].includes(d.metodo) ? d.metodo : '';
   const day = isDate(d.data) ? d.data : today_(), id = newId('p');
-  const r = await db.prepare(`INSERT INTO orders (id, data, nome, cognome, telefono, q1, q6, uova, euro, note, per_il, pool, mano)
-    SELECT ?, ?, ?, '', ?, ?, ?, ?, ?, ?, '', 'riserva', 1 WHERE ${d.force ? '1' : AV_R + ' >= ?'}`)
-    .bind(...[id, day + now_().slice(10), nome, clean(d.telefono, 30), q1, q6, uova, euro, clean(d.note, 500)].concat(d.force ? [] : [uova])).run();
-  if (!r.meta.changes) { const av = Math.max(0, await riserva_(db)); return json({ ok: false, short: true, need: uova, available: av, error: 'Ci sono solo ' + av + ' uova disponibili.' }); }
+  await db.prepare(`INSERT INTO orders (id, data, nome, cognome, telefono, q1, q6, uova, euro, note, per_il, pool, mano)
+    VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?, '', '', 1)`)
+    .bind(id, day + now_().slice(10), nome, clean(d.telefono, 30), q1, q6, uova, euro, clean(d.note, 500)).run();
   await addMove_(db, id, day, uova, metodo ? euro : 0, metodo, u);
   await sync_(db, id);
   return json({ ok: true, available: await available_(db), riserva: await riserva_(db) });
@@ -651,6 +656,41 @@ async function delEntry_(db, table, id, u, master) {
   }
   const r = await db.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(String(id)).run();
   return json({ ok: r.meta.changes > 0, available: await available_(db) });
+}
+
+/** Colonne per la chiusura parziale (aggiunte la prima volta che servono) */
+async function ensureChiuso_(db) {
+  for (const c of ["chiuso TEXT DEFAULT ''", 'uova_ord INTEGER DEFAULT 0', 'euro_ord REAL DEFAULT 0'])
+    try { await db.prepare('ALTER TABLE orders ADD COLUMN ' + c).run(); } catch (e) { /* esiste già */ }
+}
+/** Chiude un ordine con le sole uova consegnate: quelle mancanti spariscono (nessun carico, nessuna destinazione).
+ *  L'importo scende in proporzione (mai sotto quanto già pagato). Si può riaprire. */
+async function closePartial_(db, d) {
+  await ensureChiuso_(db);
+  const id = String(d.id || '');
+  const o = await db.prepare("SELECT uova, euro, COALESCE(chiuso,'') AS chiuso FROM orders WHERE id = ? AND COALESCE(eliminato,'') = ''").bind(id).first();
+  if (!o) return json({ ok: false, error: 'Prenotazione non trovata' });
+  if (o.chiuso) return json({ ok: false, error: 'È già chiusa' });
+  const P = await all(db, 'SELECT euro, uova FROM payments WHERE order_id = ?', id);
+  const dl = Math.min(o.uova, P.reduce((t, p) => t + (p.uova || 0), 0)), paid = P.reduce((t, p) => t + (p.euro || 0), 0);
+  if (!dl) return json({ ok: false, error: 'Nessun uovo consegnato: se non serve più, usa Elimina' });
+  if (dl >= o.uova) return json({ ok: false, error: 'Le uova sono già tutte consegnate' });
+  const euro = Math.max(Math.round(o.euro * dl / o.uova * 100) / 100, Math.round(paid * 100) / 100);
+  await db.prepare('UPDATE orders SET uova_ord = uova, euro_ord = euro, chiuso = ?, uova = ?, euro = ?, q6 = ?, q1 = ? WHERE id = ?')
+    .bind(now_(), dl, euro, Math.floor(dl / 6), dl % 6, id).run();
+  await sync_(db, id);
+  return json({ ok: true, uova: dl, euro, tolte: o.uova - dl });
+}
+/** Annulla la chiusura parziale: torna l'ordine di prima */
+async function reopenOrder_(db, d) {
+  await ensureChiuso_(db);
+  const id = String(d.id || '');
+  const o = await db.prepare("SELECT uova_ord, euro_ord FROM orders WHERE id = ? AND COALESCE(chiuso,'') <> ''").bind(id).first();
+  if (!o) return json({ ok: false, error: 'Questo ordine non è chiuso in parte' });
+  await db.prepare("UPDATE orders SET uova = ?, euro = ?, q6 = ?, q1 = ?, chiuso = '', uova_ord = 0, euro_ord = 0 WHERE id = ?")
+    .bind(o.uova_ord, o.euro_ord, Math.floor(o.uova_ord / 6), o.uova_ord % 6, id).run();
+  await sync_(db, id);
+  return json({ ok: true });
 }
 
 /** Ricalcola pagato / consegnato / metodo / data_pag / consegnate di un ordine dai suoi movimenti (tabella payments) */
