@@ -96,6 +96,8 @@
 .oo-pl button{border:0;background:none;color:var(--muted);cursor:pointer;font-size:1rem;padding:0 4px}
 .oo-badge{font:700 .7rem Inter,sans-serif;padding:1px 8px;border-radius:99px;background:color-mix(in srgb,var(--yolk) 45%,var(--card));color:#6b4a00;vertical-align:2px}
 .oo-badge.mn{background:color-mix(in srgb,#8a5cf6 18%,var(--card));color:#4b2a9a}
+.oo-cl{display:flex;gap:10px;align-items:center;margin:10px 0 4px;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,#d9822b 10%,var(--card));font-size:.9rem;font-weight:600;cursor:pointer;min-height:44px}
+.oo-cl input{width:22px;height:22px;accent-color:#d9822b}
 .oo-badge.cp{background:color-mix(in srgb,#d9822b 20%,var(--card));color:#7a3d00}
 .oo-cp{margin:8px 0 0;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,#d9822b 10%,var(--card));font-size:.86rem;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
 .os{display:grid;gap:10px}
@@ -181,8 +183,9 @@
     const parts = [];
     if (n) parts.push(`consegni <b>${uTxt(n)}</b>`);
     if (e > 0) parts.push(`incassi <b>${eur(e)}</b>${f.m ? (' ' + (MNAME[f.m] || 'in contanti')) : ''}`);
-    if (!parts.length) return 'Scrivi le uova consegnate adesso o i soldi ricevuti adesso.';
+    if (!parts.length && !(f.close && left(o) - n > 0)) return 'Scrivi le uova consegnate adesso o i soldi ricevuti adesso.';
     let after = [];
+    if (f.close && dl > 0) return (parts.length ? 'Adesso ' + parts.join(' e ') + '. ' : '') + `✂️ L'ordine si chiude con <b>${uTxt(cons(o) + n)}</b> su ${o.uova}: le ${uTxt(dl)} mancanti escono dall'ordine.`;
     after.push(dl > 0 ? `restano <b>${uTxt(dl)}</b> da dare` : 'uova tutte consegnate');
     after.push(dr > 0.005 ? `restano <b>${eur(dr)}</b> da avere` : 'tutto pagato');
     let warn = '';
@@ -209,6 +212,7 @@
           <button type="button" data-oa="fm" data-m="satispay" class="${f.m === 'satispay' ? 'on' : ''}">${MET.satispay}</button>
           <button type="button" data-oa="fm" data-m="paypal" class="${f.m === 'paypal' ? 'on' : ''}">${MET.paypal}</button></div></div>
       ${f.m ? `<div class="oo-q"><span class="lb">Importo €</span><input name="e" inputmode="decimal" value="${String(r2(f.e)).replace('.', ',')}" aria-label="Importo pagato ora"><small style="color:var(--muted)">su ${eur(R)} da avere</small></div>` : ''}
+      ${f.mode === 'dlv' && !o.chiuso ? `<label class="oo-cl"><input type="checkbox" name="cl"${f.close ? ' checked' : ''}> ✂️ Chiudi l'ordine così: le uova che non consegni adesso non si danno più</label>` : ''}
       <div class="oo-sum">${sumTxt(o, f)}</div>
       <div class="oo-a"><button class="ob pr">Registra</button><button type="button" class="ob" data-oa="fx">Annulla</button></div>
     </form>`;
@@ -338,6 +342,7 @@
       const id = fm.dataset.of, o = getOrder(id), f = forms.get(id); if (!o || !f) return;
       if (e.target.name === 'n') { f.n = Math.max(0, Math.min(left(o), parseInt(e.target.value, 10) || 0)); autoE(o, f); }
       if (e.target.name === 'e') { f.e = num(e.target.value); f.eTouched = true; }
+      if (e.target.name === 'cl') { f.close = e.target.checked; if (f.close && !f.answered && f.n === 0) { f.answered = true; const q = fm.querySelector('.oo-q.ask'); if (q) q.classList.remove('ask'); } }
       const s = fm.querySelector('.oo-sum'); if (s) s.innerHTML = sumTxt(o, f);
       if (e.target.name === 'n') { const ei = fm.querySelector('input[name=e]'); if (ei && !f.eTouched) ei.value = String(r2(f.e)).replace('.', ','); }
       const lk = fm.querySelector('[data-oa=fneq]'); if (lk) { const q = eqOf(o, f); lk.hidden = !q || q === f.n; lk.textContent = eqTxt(q); }
@@ -347,9 +352,18 @@
       const id = fm.dataset.of, o = getOrder(id), f = forms.get(id); if (!o || !f) return;
       if (f.mode === 'dlv' && !f.answered) { const q = fm.querySelector('.oo-q.ask'); if (q) { q.classList.remove('shake'); void q.offsetWidth; q.classList.add('shake'); } return toast('Prima scegli se sono pagate: "Non pagate", Contanti, Satispay o PayPal'); }
       const euro = f.m ? r2(f.e) : 0;
-      if (!f.n && !(euro > 0)) return toast('Niente da registrare');
+      const chiudi = f.close && left(o) - f.n > 0;
+      if (!f.n && !(euro > 0) && !chiudi) return toast('Niente da registrare');
       forms.delete(id);
-      run({ action: 'move', id, uova: f.n, euro, metodo: f.m || '' }, 'Registrato');
+      if (!chiudi) return run({ action: 'move', id, uova: f.n, euro, metodo: f.m || '' }, 'Registrato');
+      (async () => {
+        try {
+          if (f.n || euro > 0) { const j = await post({ action: 'move', id, uova: f.n, euro, metodo: f.m || '' }); if (!j.ok) throw new Error(j.error || 'Non salvato'); }
+          const j2 = await post({ action: 'closePartial', id }); if (!j2.ok) throw new Error(j2.error || 'Non chiuso');
+          toast(`${o.nome}: ordine chiuso con ${uTxt(j2.uova)}`);
+        } catch (x) { toast(x.message || 'Non salvato, riprova'); }
+        await reload();
+      })();
     });
   }
   /** Riquadro scorte: uova disponibili e "Uova date a mano" */
