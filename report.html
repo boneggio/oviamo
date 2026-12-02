@@ -489,7 +489,9 @@ function render(){
   $('cPren').textContent = O.length; $('cCar').textContent = D.loads.length; $('cCos').textContent = D.costs.length; $('cUte').textContent = D.users.length;
   renderHens();
   renderOrders(); renderTrash(); renderCal(); renderLoads(); renderCosts(); renderUsers();
-  const cd = { sales: D.sales||[], costs:D.costs, loads:D.loads, hens:D.hens||[] };
+  // le uova date a mano non passano dal magazzino ma sono uova prodotte: nel grafico contano tra le raccolte
+  const prodL = D.loads.concat((D.orders||[]).filter(o=>o.mano && !o.eliminato && o.data >= '2026-12-02').map(o=>({data:String(o.data).slice(0,10), uova:o.uova})));
+  const cd = { sales: D.sales||[], costs:D.costs, loads:prodL, hens:D.hens||[] };
   if (chart) chart.update(cd); else chart = OviChart($('chart'), cd);
 }
 
@@ -521,7 +523,7 @@ function renderOrders(){
   $('ptb').innerHTML = V.map(o=>`<tr class="${o.stato==='rifiutata'?'rej':OviOrd.done(o)?'done':''}">
     <td class="c"><input type="checkbox" data-sel="${esc(o.id)}" ${sel.has(o.id)?'checked':''} aria-label="Seleziona"></td>
     <td class="d">${dIt(o.data)}${o.perIl?`<div class="peril">per ${dShort(o.perIl)}</div>`:''}</td>
-    <td><button type="button" class="det" data-det="${esc(o.id)}" aria-expanded="${openDet.has(o.id)}">${openDet.has(o.id)?'▾':'▸'} <b>${esc(o.nome)} ${esc(o.cognome)}</b></button>${o.contatto?' <span class="stb rb">Rubrica</span>':''}${o.mano?' <span class="stb rb">🤝 A mano</span>':''}${stBadge(o)}${o.note?`<div class="note">“${esc(o.note)}”</div>`:''}${waBtn(o)}${decBtns(o)}</td>
+    <td><button type="button" class="det" data-det="${esc(o.id)}" aria-expanded="${openDet.has(o.id)}">${openDet.has(o.id)?'▾':'▸'} <b>${esc(o.nome)} ${esc(o.cognome)}</b></button>${o.contatto?' <span class="stb rb">Rubrica</span>':''}${o.mano?' <span class="stb rb">🤝 A mano</span>':''}${o.chiuso?' <span class="stb">✂️ Chiuso in parte</span>':''}${stBadge(o)}${o.note?`<div class="note">“${esc(o.note)}”</div>`:''}${waBtn(o)}${decBtns(o)}</td>
     <td>${o.telefono?`<a href="tel:${esc(o.telefono)}" style="color:inherit">${esc(o.telefono)}</a>`:''}</td>
     <td class="n"><b>${o.uova}</b><div class="d" style="font-size:.78rem">${uovaTxt(o)}</div></td>
     <td class="n">${eur(o.euro)}</td>
@@ -565,8 +567,8 @@ $('calToday').onclick = () => { calSel=today(); calM=calSel.slice(0,7); renderCa
 function renderLoads(){
   const L = [...D.loads].sort((a,b)=>(b.data+b.ins).localeCompare(a.data+a.ins));
   const by = {}; L.forEach(l=>by[l.utente]=(by[l.utente]||0)+l.uova);
-  const booked = D.orders.filter(o=>o.stato==='ok').reduce((t,o)=>t+o.uova,0), tot = L.reduce((t,l)=>t+l.uova,0);
-  $('lsum').innerHTML = `<span>Totale caricate: <b>${tot}</b></span><span>Prenotate: <b>${booked}</b></span><span>Disponibili: <b>${D.available}</b></span>` +
+  const OK = D.orders.filter(o=>o.stato==='ok' && !o.eliminato), fuori = o => o.mano && o.data >= '2026-12-02', booked = OK.filter(o=>!fuori(o)).reduce((t,o)=>t+o.uova,0), aMano = OK.filter(fuori).reduce((t,o)=>t+o.uova,0), tot = L.reduce((t,l)=>t+l.uova,0);
+  $('lsum').innerHTML = `<span>Totale caricate: <b>${tot}</b></span><span>Prenotate: <b>${booked}</b></span><span>Disponibili: <b>${D.available}</b></span>${aMano?`<span>🤝 Date a mano (fuori magazzino): <b>${aMano}</b></span>`:''}` +
     Object.entries(by).map(([u,n])=>`<span>${esc(u)}: ${n}</span>`).join('');
   $('ltb').innerHTML = L.map(l=>`<tr><td class="d">${dIt(l.data)}</td><td>${esc(l.utente)}</td><td class="note">${esc(l.note)}</td><td class="n"><b${l.uova<0?' style="color:var(--err)"':''}>${l.uova}</b></td><td class="c"><button class="delb" data-del="delLoad" data-id="${esc(l.id)}">Elimina</button></td></tr>`).join('')
     || `<tr><td colspan="5" class="empty">Nessun carico di uova.</td></tr>`;
