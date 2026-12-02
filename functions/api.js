@@ -673,7 +673,6 @@ async function closePartial_(db, d) {
   if (o.chiuso) return json({ ok: false, error: 'È già chiusa' });
   const P = await all(db, 'SELECT euro, uova FROM payments WHERE order_id = ?', id);
   const dl = Math.min(o.uova, P.reduce((t, p) => t + (p.uova || 0), 0)), paid = P.reduce((t, p) => t + (p.euro || 0), 0);
-  if (!dl) return json({ ok: false, error: 'Nessun uovo consegnato: se non serve più, usa Elimina' });
   if (dl >= o.uova) return json({ ok: false, error: 'Le uova sono già tutte consegnate' });
   const euro = Math.max(Math.round(o.euro * dl / o.uova * 100) / 100, Math.round(paid * 100) / 100);
   await db.prepare('UPDATE orders SET uova_ord = uova, euro_ord = euro, chiuso = ?, uova = ?, euro = ?, q6 = ?, q1 = ? WHERE id = ?')
