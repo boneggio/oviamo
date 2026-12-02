@@ -260,7 +260,9 @@ function render(){
   $('cmore').hidden = allC || C.length <= 8;
   $('cCount').textContent = C.length === 1 ? '1 costo' : C.length + ' costi';
   $('cdl').innerHTML = [...new Set(C.map(c=>c.descr))].slice(0,12).map(s=>`<option value="${esc(s)}">`).join('');
-  const cd = {sales:D.sales, costs:D.costs, loads:D.loads, hens:D.hens||[]};
+  // le uova date a mano non passano dal magazzino ma sono uova prodotte: nel grafico contano tra le raccolte
+  const prodL = D.loads.concat((D.orders||[]).filter(o=>o.mano && !o.eliminato && o.data >= '2026-12-02').map(o=>({data:String(o.data).slice(0,10), uova:o.uova})));
+  const cd = {sales:D.sales, costs:D.costs, loads:prodL, hens:D.hens||[]};
   if (chart) chart.update(cd); else chart = OviChart($('chart'), cd);
 }
 
