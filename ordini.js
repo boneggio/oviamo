@@ -96,6 +96,8 @@
 .oo-pl button{border:0;background:none;color:var(--muted);cursor:pointer;font-size:1rem;padding:0 4px}
 .oo-badge{font:700 .7rem Inter,sans-serif;padding:1px 8px;border-radius:99px;background:color-mix(in srgb,var(--yolk) 45%,var(--card));color:#6b4a00;vertical-align:2px}
 .oo-badge.mn{background:color-mix(in srgb,#8a5cf6 18%,var(--card));color:#4b2a9a}
+.oo-badge.cp{background:color-mix(in srgb,#d9822b 20%,var(--card));color:#7a3d00}
+.oo-cp{margin:8px 0 0;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,#d9822b 10%,var(--card));font-size:.86rem;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
 .os{display:grid;gap:10px}
 .os-n{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .os-n div{border-radius:12px;padding:10px 12px;background:var(--bg);display:grid;gap:2px}
@@ -225,7 +227,7 @@
     const op = miniOpen.has(o.id) || forms.has(o.id);
     const d = o.perIl ? 'per ' + new Date(o.perIl + 'T12:00').toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'numeric' }) : dIt(o.data);
     return `<div class="om${op ? ' op' : ''}" data-mid="${esc(o.id)}"><button type="button" class="om-h" data-tg="${esc(o.id)}" aria-expanded="${op}">
-      <span class="om-n"><b>${esc(o.nome)} ${esc(o.cognome || '')}</b>${o.mano ? ' <span class="oo-badge mn">🤝</span>' : ''}</span>
+      <span class="om-n"><b>${esc(o.nome)} ${esc(o.cognome || '')}</b>${o.mano ? ' <span class="oo-badge mn">🤝</span>' : ''}${o.chiuso ? ' <span class="oo-badge cp" title="Chiuso in parte">✂️</span>' : ''}</span>
       <span class="om-d">${d}</span><span class="om-u">${uTxt(o.uova)}</span><span class="om-e">${eur(o.euro)}</span><span class="om-c">▸</span>${remTxt(o)}</button>${op ? row(o, opt) : ''}</div>`;
   };
   /** Un ordine "subito" si può rifiutare finché non è iniziata consegna o pagamento */
@@ -237,10 +239,11 @@
     const per = o.perIl ? `<b style="color:var(--brand)">per ${new Date(o.perIl + 'T12:00').toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'numeric' })}</b> · ` : '';
     const mv = o.payments || [];
     return `<div class="oo ${done(o) ? 'done' : ''}" data-oid="${esc(o.id)}"${opt.del ? ' data-del="1"' : ''}>
-  <div class="oo-h"><div><b class="nm">${esc(o.nome)} ${esc(o.cognome)}</b>${o.stato === 'rifiutata' ? ' <span class="oo-badge rj">Rifiutata</span>' : ''}${o.contatto ? ' <span class="oo-badge rb">Rubrica</span>' : ''}${o.mano ? ' <span class="oo-badge mn">🤝 A mano</span>' : ''}
+  <div class="oo-h"><div><b class="nm">${esc(o.nome)} ${esc(o.cognome)}</b>${o.stato === 'rifiutata' ? ' <span class="oo-badge rj">Rifiutata</span>' : ''}${o.contatto ? ' <span class="oo-badge rb">Rubrica</span>' : ''}${o.mano ? ' <span class="oo-badge mn">🤝 A mano</span>' : ''}${o.chiuso ? ' <span class="oo-badge cp">✂️ Chiuso in parte</span>' : ''}
     <div class="oo-w">${per}${dIt(o.data)}${qty ? ` · ${qty}` : ''}${o.telefono ? ` · <a href="tel:${esc(o.telefono)}">${esc(o.telefono)}</a>` : ''}</div></div>
     <div class="oo-e"><b>${eur(o.euro)}</b><small>${uTxt(o.uova)}</small></div></div>
   ${o.note ? `<div class="oo-nt">“${esc(o.note)}”</div>` : ''}
+  ${o.chiuso && o.uovaOrd ? `<div class="oo-cp"><span>Chiuso con <b>${uTxt(o.uova)}</b> su ${o.uovaOrd} ordinate (prima ${eur(o.euroOrd)}): le altre non vanno da nessuna parte.</span><button type="button" class="oo-lk" data-oa="reopen">↩️ Riapri</button></div>` : ''}
   <div class="oo-s2"><span class="${L ? 'r' : 'ok'}">🥚 Consegnate <b>${c}</b> di ${o.uova}${L ? '' : ' ✓'}</span><span class="${R > 0.005 ? 'r' : 'ok'}">💶 Pagati <b>${eur(p)}</b> di ${eur(o.euro)}${R > 0.005 ? '' : ' ✓'}</span></div>
   ${o.stato !== 'rifiutata' ? `<div class="oo-k">
     <button type="button" class="oo-kd ${L ? '' : 'on'}" data-oa="kdlv" aria-pressed="${!L}" title="${L ? 'Segna tutte le uova come consegnate' : 'Togli la consegna'}"><span class="ck">${L ? '' : '✓'}</span>Consegnati</button>
@@ -251,6 +254,7 @@
     : f ? formHtml(o, f) : L || R > 0.005 ? `<div class="oo-a">
     ${L ? `<button type="button" class="ob pr" data-oa="open" data-mode="dlv">🥚 Consegna uova</button>` : ''}
     ${R > 0.005 ? `<button type="button" class="ob pr" data-oa="open" data-mode="pay">💶 Pagamento</button>` : ''}
+    ${L && c > 0 && !o.chiuso ? `<button type="button" class="ob" data-oa="cpart" title="Le uova non consegnate escono dall'ordine e non vanno da nessuna parte">✂️ Chiudi con ${uTxt(c)} consegnate</button>` : ''}
   </div>` : `<span style="font-size:.84rem;color:var(--muted)">Consegnato e pagato: niente da registrare.</span>`}
   </div></details>
   ${opt.del ? `<div class="oo-a"><button type="button" class="oo-lk oo-del" data-oa="del">🗑️ Elimina</button></div>` : ''}
@@ -262,6 +266,7 @@
     if (!document.getElementById('ooCss')) { const s = document.createElement('style'); s.id = 'ooCss'; s.textContent = css; document.head.appendChild(s); }
     if (el.dataset.ooBound) return; el.dataset.ooBound = '1';
     const toast = t => (window.toast ? window.toast(t) : alert(t));
+    const armed = { k: '', t: 0 };
     const run = async (body, msg) => {
       try { const j = await post(body); if (!j.ok) throw new Error(j.error || 'Non salvato'); if (msg) toast(msg); await reload(); }
       catch (x) { toast(x.message || 'Non salvato, riprova'); }
@@ -282,6 +287,13 @@
         forms.set(id, nf); redraw(id); return;
       }
       if (a === 'fx') { forms.delete(id); redraw(id); return; }
+      if (a === 'cpart' || a === 'reopen') {   // secondo tocco entro 4 secondi per confermare
+        const k = a + id;
+        if (armed.k !== k || Date.now() - armed.t > 4000) { armed.k = k; armed.t = Date.now();
+          toast(a === 'cpart' ? `Tocca di nuovo per chiudere l'ordine di ${o.nome} con ${uTxt(cons(o))}: le ${uTxt(left(o))} mancanti escono dall'ordine` : `Tocca di nuovo per riaprire l'ordine di ${o.nome} com'era prima`); return; }
+        armed.k = '';
+        run(a === 'cpart' ? { action: 'closePartial', id } : { action: 'reopenOrder', id }, a === 'cpart' ? `${o.nome}: ordine chiuso con ${uTxt(cons(o))}` : `${o.nome}: ordine riaperto`); return;
+      }
       if (a === 'fn' && f) { f.n = Math.max(0, Math.min(left(o), f.n + +b.dataset.d)); autoE(o, f); redraw(id); return; }
       if (a === 'fneq' && f) { f.n = eqOf(o, f); redraw(id); return; }
       if (a === 'fm' && f) { f.m = b.dataset.m; f.answered = true; if (f.m) { if (!f.e) { f.eTouched = false; autoE(o, f); } } else f.e = 0; redraw(id); return; }
@@ -361,7 +373,7 @@
             <button type="button" data-hm="contanti">${MET.contanti}</button>
             <button type="button" data-hm="satispay">${MET.satispay}</button>
             <button type="button" data-hm="paypal">${MET.paypal}</button></div></div>
-          <div class="rw"><button class="ob pr">Registra</button><span class="hint">Risultano già consegnate. Le trovi tra le prenotazioni con 🤝 A mano.</span></div>
+          <div class="rw"><button class="ob pr">Registra</button><span class="hint">Risultano già consegnate e non tolgono uova dal magazzino: contano come uova prodotte e vendute. Le trovi tra le prenotazioni con 🤝 A mano.</span></div>
         </form></div></details>
       <details class="oo-adv" data-os="mh" hidden><summary>📋 Storico consegne a mano <span data-mh-n></span> ▾</summary><div><div class="mh-s" data-mh-s></div><div class="mh-l" data-mh></div></div></details>`;
     // le parti "Sposta" e "A mano" si disegnano una volta sola (non si perde quello che stai scrivendo quando la pagina si aggiorna)
